@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cup Check</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Cup Check">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#111318">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<style>
+:root{--ink:#fff;--soft:#c3c8d2;--panel:rgba(17,19,24,.86);--gold:#ffc928}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#111318;color:var(--ink);font:16px/1.35 -apple-system,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;touch-action:manipulation}
+button,select{font:inherit;color:inherit}
+#stage{position:fixed;inset:0;overflow:hidden}
+#view{position:absolute;left:0;width:100%;top:50%;transform:translateY(-50%)}
+video{display:block;width:100%}
+#marks{position:absolute;inset:0;width:100%;height:100%}
+header{position:fixed;top:0;left:0;right:0;background:var(--panel);padding:calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 8px) 8px calc(env(safe-area-inset-left) + 8px)}
+#order{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px;max-width:760px;margin:auto}
+.cup{text-align:center}
+.cup svg{display:block;width:100%;max-height:52px}
+.badge{display:block;height:24px;width:24px;margin:3px auto 0;border-radius:50%;font-weight:800;font-size:16px;line-height:24px}
+.right .badge{background:#fff;color:#0b7a33}
+.wrong .badge{background:#000;color:#ff6b6b;box-shadow:inset 0 0 0 2px #ff6b6b}
+.sides{display:flex;justify-content:space-between;max-width:760px;margin:2px auto 0;font-size:12px;color:var(--soft)}
+footer{position:fixed;bottom:0;left:0;right:0;background:var(--panel);display:grid;grid-template-columns:84px minmax(0,1fr) 84px;align-items:center;padding:8px calc(env(safe-area-inset-right) + 12px) calc(env(safe-area-inset-bottom) + 8px) calc(env(safe-area-inset-left) + 12px)}
+#score{text-align:center}
+#num{white-space:nowrap;font-size:72px;line-height:1;font-weight:800;font-variant-numeric:tabular-nums}
+#num small{font-size:17px;font-weight:600;margin-left:5px}
+#status{font-size:14px;color:var(--soft);min-height:19px}
+.gold #num{color:var(--gold)}
+.gold #status{color:var(--gold)}
+.plain{min-height:48px;border-radius:12px;border:1px solid #596070;background:#252934;padding:6px 10px;font-size:15px}
+.go{min-height:56px;border-radius:14px;border:0;background:#fff;color:#111318;font-weight:700;font-size:18px;padding:0 24px}
+.sheet{position:fixed;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.65);padding:16px}
+.sheet[hidden]{display:none}
+.box{background:#1d212b;border-radius:20px;padding:20px;width:min(360px,100%);display:grid;gap:12px;max-height:100%;overflow:auto}
+.box h2{margin:0;font-size:22px}.box p{margin:0;color:var(--soft)}
+.box label{display:grid;gap:4px;font-size:14px;color:var(--soft)}
+select{min-height:48px;border-radius:12px;border:1px solid #596070;background:#111318;color:#fff;padding:0 12px;font-size:16px}
+#start{background:#111318}
+#teach{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 130px);width:min(420px,calc(100% - 24px));background:#fff;color:#111318;border-radius:16px;padding:12px 14px;display:flex;gap:10px;align-items:center;justify-content:space-between;font-weight:600}
+#teach[hidden]{display:none}
+#teach button{background:#e8eaef;border:0;border-radius:10px;min-height:44px;padding:0 14px;white-space:nowrap}
+@media (orientation:landscape) and (max-height:500px){
+ .cup{display:grid;grid-template-columns:1fr 24px;align-items:center;gap:2px}.cup svg{height:36px}.badge{margin:0}
+ #num{font-size:54px}#score{display:flex;justify-content:center;align-items:center;gap:16px}
+ #status{max-width:230px;text-align:left}footer{padding-top:4px;padding-bottom:max(6px,calc(env(safe-area-inset-bottom) - 8px))}
+ #teach{bottom:90px}
+}
+</style>
+</head>
+<body>
+<div id="stage"><div id="view"><video id="video" playsinline muted autoplay></video><canvas id="marks"></canvas></div></div>
+<header><div id="order" aria-label="Correct cup order"></div><div class="sides"><span>Players' right</span><span>Players' left</span></div></header>
+<footer>
+  <button class="plain" id="newBtn">New order</button>
+  <div id="score" aria-live="polite"><div id="num">–</div><div id="status"></div></div>
+  <button class="plain" id="teachBtn">Set colors</button>
+</footer>
+<div id="teach" hidden><span id="teachText"></span><span><button id="teachReset">Reset</button> <button id="teachStop">Cancel</button></span></div>
+<div class="sheet" id="newSheet" hidden><div class="box">
+  <h2>Replace this order?</h2><p>The current order will be gone.</p>
+  <label>Colors with 3 cups<select id="threes"></select></label>
+  <button class="go" id="newYes">Make new order</button>
+  <button class="plain" id="newNo">Keep current order</button>
+</div></div>
+<div class="sheet" id="start"><div class="box">
+  <h2>Cup Check</h2><p id="startText">Stand opposite the players and fit all 10 cups across the screen.</p>
+  <button class="go" id="startBtn">Start camera</button>
+</div></div>
+<script src="detector.js"></script>
+<script>
+{
+const D = CupDetector, $ = id => document.getElementById(id);
+const FILL = [null, '#7b3fc4', '#1f6fe0', '#18944a', '#dc2430'], NAME = [null, 'purple', 'blue', 'green', 'red'];
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem('cups.' + k)) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem('cups.' + k, JSON.stringify(v)); } catch {} };
+
+// order is stored in the players' left-to-right; the screen shows it reversed, matching the camera from opposite them
+let order = load('order', null), threes = load('threes', null), hues = load('hues', { ...D.DEFAULT_HUES });
+if (!order) { order = D.newOrder(threes); save('order', order); }
+const shown = () => [...order].reverse();
+
+const tracker = new D.Tracker(), video = $('video'), marks = $('marks'), mctx = marks.getContext('2d');
+const work = document.createElement('canvas'), wctx = work.getContext('2d', { willReadFrequently: true });
+
+function drawOrder() {
+  $('order').innerHTML = shown().map(c => `<div class="cup" role="img" aria-label="${NAME[c]}"><svg viewBox="0 0 40 50"><path d="M4 4H36L31 48H9Z" fill="${FILL[c]}" stroke="#fff" stroke-opacity=".55" stroke-width="1.5"/><path d="M3 4H37" stroke="#fff" stroke-width="4" stroke-linecap="round"/><text x="20" y="35" text-anchor="middle" font-size="20" font-weight="800" fill="#fff" font-family="-apple-system,sans-serif">${NAME[c][0].toUpperCase()}</text></svg><span class="badge"></span></div>`).join('');
+}
+
+function show(r) {
+  const want = shown(), cells = $('order').children;
+  let right = 0, seen = 0;
+  r.places.forEach((c, i) => {
+    const ok = c === want[i];
+    if (c) { seen++; if (ok) right++; }
+    cells[i].className = 'cup' + (c ? ok ? ' right' : ' wrong' : '');
+    cells[i].lastChild.textContent = c ? ok ? '✓' : '✕' : '';
+  });
+  $('num').innerHTML = seen ? `${right}<small>correct</small>` : '–';
+  $('score').className = r.all ? 'gold' : '';
+  $('status').textContent = r.all ? (right === 10 ? 'All 10 correct!' : 'Seeing all 10 cups')
+    : seen ? `Seeing ${seen} of 10 cups`
+    : r.cups.length > 10 ? 'Too many cup colors in view'
+    : r.slots ? 'Checking…'
+    : r.cups.length > 1 ? 'Fit the whole row across the screen'
+    : 'Looking for cups';
+
+  const box = $('view').getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
+  const W = Math.round(box.width * dpr), H = Math.round(box.height * dpr);
+  if (marks.width !== W || marks.height !== H) { marks.width = W; marks.height = H; }
+  mctx.clearRect(0, 0, W, H);
+  if (!r.slots) return;
+  const k = W / work.width;
+  r.cups.forEach((q, i) => {
+    const s = r.slots[i];
+    if (r.places[s] !== q.c) return;
+    const ok = q.c === want[s], R = Math.max(11 * dpr, Math.min(q.w * k * 0.36, 22 * dpr)), x = q.x * k, y = q.y * k;
+    mctx.beginPath(); mctx.arc(x, y, R, 0, 7);
+    mctx.fillStyle = ok ? '#fff' : '#000'; mctx.fill();
+    mctx.lineWidth = R * 0.2; mctx.strokeStyle = ok ? '#0b7a33' : '#ff6b6b'; mctx.stroke();
+    mctx.beginPath(); mctx.lineWidth = R * 0.26; mctx.lineCap = 'round';
+    if (ok) { mctx.moveTo(x - R * .4, y); mctx.lineTo(x - R * .1, y + R * .32); mctx.lineTo(x + R * .42, y - R * .32); }
+    else { mctx.moveTo(x - R * .32, y - R * .32); mctx.lineTo(x + R * .32, y + R * .32); mctx.moveTo(x + R * .32, y - R * .32); mctx.lineTo(x - R * .32, y + R * .32); }
+    mctx.stroke();
+  });
+}
+
+let last = 0;
+function grab() {
+  const s = 480 / Math.max(video.videoWidth, video.videoHeight), portrait = video.videoHeight > video.videoWidth;
+  const scale = portrait ? 420 / video.videoWidth : s;
+  const w = Math.round(video.videoWidth * scale), h = Math.round(video.videoHeight * scale);
+  if (work.width !== w || work.height !== h) { work.width = w; work.height = h; tracker.reset(); }
+  wctx.drawImage(video, 0, 0, w, h);
+  return wctx.getImageData(0, 0, w, h);
+}
+function tick() {
+  const now = performance.now();
+  if (now - last > 80 && video.readyState >= 2 && video.videoWidth && !document.hidden) {
+    last = now;
+    show(tracker.update(D.detect(grab(), hues), work.width, now));
+  }
+  requestAnimationFrame(tick);
+}
+
+// ---- camera ----
+let stream = null, lock = null, running = false, starting = false;
+async function startCamera() {
+  if (starting) return; starting = true;
+  try {
+    if (!navigator.mediaDevices) throw Object.assign(new Error(), { name: 'Insecure' });
+    stream?.getTracks().forEach(t => t.stop());
+    stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } });
+    video.srcObject = stream;
+    await video.play();
+    $('start').hidden = true;
+    if (!running) { running = true; tick(); }
+    keepAwake();
+  } catch (e) {
+    $('start').hidden = false;
+    $('startText').textContent = e.name === 'NotAllowedError' ? 'The camera is blocked. Allow camera access for this page in Safari, then try again.'
+      : e.name === 'Insecure' ? 'The camera only works when this page is opened from an https address.'
+      : 'The camera did not start. Close other apps using it, then try again.';
+    $('startBtn').textContent = 'Try again';
+  } finally { starting = false; }
+}
+async function keepAwake() { try { lock = await navigator.wakeLock.request('screen'); } catch {} }
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !running) return;
+  tracker.reset();
+  const t = stream?.getVideoTracks()[0];
+  if (!t || t.readyState === 'ended') startCamera(); else { video.play().catch(() => {}); keepAwake(); }
+});
+$('startBtn').onclick = startCamera;
+
+// ---- new order: always two taps, in two different spots ----
+const pairs = [[1,2],[1,3],[1,4],[2,3],[2,4],[3,4]];
+$('threes').innerHTML = '<option value="">Random</option>' + pairs.map(p => `<option value="${p}">${NAME[p[0]]} and ${NAME[p[1]]}</option>`).join('');
+$('threes').value = threes ? threes.join() : '';
+let openedAt = 0;
+$('newBtn').onclick = () => { stopTeach(); $('newSheet').hidden = false; openedAt = Date.now(); };
+$('newNo').onclick = () => { $('newSheet').hidden = true; };
+$('newSheet').onclick = e => { if (e.target === $('newSheet')) $('newSheet').hidden = true; };
+$('newYes').onclick = () => {
+  if (Date.now() - openedAt < 400) return;
+  threes = $('threes').value ? $('threes').value.split(',').map(Number) : null; save('threes', threes);
+  order = D.newOrder(threes, order); save('order', order);
+  drawOrder(); $('newSheet').hidden = true;
+};
+
+// ---- set colors: tap one real cup of each color ----
+let step = 0, picked = {};
+function teachStep() {
+  $('teach').hidden = !step;
+  if (step) $('teachText').textContent = `Tap a ${NAME[step]} cup in the picture`;
+}
+function stopTeach() { step = 0; teachStep(); }
+$('teachBtn').onclick = () => { step = 1; picked = {}; teachStep(); };
+$('teachStop').onclick = stopTeach;
+$('teachReset').onclick = () => { hues = { ...D.DEFAULT_HUES }; save('hues', hues); stopTeach(); };
+$('stage').addEventListener('click', e => {
+  if (!step || !work.width || !running) return;
+  const b = $('view').getBoundingClientRect(), k = work.width / b.width;
+  const x = Math.round((e.clientX - b.left) * k), y = Math.round((e.clientY - b.top) * k), img = grab();
+  let sx = 0, sy = 0, n = 0;
+  for (let j = y - 5; j <= y + 5; j++) for (let i = x - 5; i <= x + 5; i++) {
+    if (i < 0 || j < 0 || i >= img.width || j >= img.height) continue;
+    const p = (j * img.width + i) * 4, [h, s, v] = D.rgbToHsv(img.data[p], img.data[p + 1], img.data[p + 2]);
+    if (s > 0.3 && v > 0.12) { sx += Math.cos(h * Math.PI / 180); sy += Math.sin(h * Math.PI / 180); n++; }
+  }
+  if (n < 40) { $('teachText').textContent = `Too pale there. Tap the middle of a ${NAME[step]} cup`; return; }
+  const hue = (Math.atan2(sy, sx) * 180 / Math.PI + 360) % 360, name = NAME[step];
+  const clash = Object.keys(picked).find(o => D.hueDist(picked[o], hue) < 14);
+  if (clash || D.hueDist(hue, D.DEFAULT_HUES[name]) > 60) {
+    $('teachText').textContent = clash ? `That looks the same as ${clash}. Tap a ${name} cup` : `That doesn't look ${name}. Tap a ${name} cup`; return;
+  }
+  picked[name] = hue; step++;
+  if (step > 4) { hues = { ...picked }; save('hues', hues); tracker.reset(); stopTeach(); } else teachStep();
+});
+
+drawOrder();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
