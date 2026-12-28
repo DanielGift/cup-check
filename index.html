@@ -49,10 +49,15 @@ select{min-height:48px;border-radius:12px;border:1px solid #596070;background:#1
 #teach[hidden]{display:none}
 #teach button{background:#e8eaef;border:0;border-radius:10px;min-height:44px;padding:0 14px;white-space:nowrap}
 @media (orientation:landscape) and (max-height:500px){
- .cup{display:grid;grid-template-columns:1fr 24px;align-items:center;gap:2px}.cup svg{height:36px}.badge{margin:0}
- #num{font-size:54px}#score{display:flex;justify-content:center;align-items:center;gap:16px}
- #status{max-width:230px;text-align:left}footer{padding-top:4px;padding-bottom:max(6px,calc(env(safe-area-inset-bottom) - 8px))}
- #teach{bottom:90px}
+ header{display:grid;grid-template-columns:52px minmax(0,1fr) 52px;align-items:center;gap:8px;padding-top:max(4px,env(safe-area-inset-top));padding-bottom:4px}
+ .sides{display:contents}.sides span{font-size:12px;line-height:1.15}.sides span:first-child{order:-1}.sides span:last-child{text-align:right;order:1}
+ #order{width:100%}
+ .cup{display:grid;grid-template-columns:1fr 24px;align-items:center;gap:2px}.cup svg{height:34px}.badge{margin:0}
+ footer{background:none;pointer-events:none;grid-template-columns:auto minmax(0,1fr) auto;align-items:end;padding-top:0;padding-bottom:max(8px,calc(env(safe-area-inset-bottom) - 10px))}
+ footer button{pointer-events:auto;background:var(--panel)}
+ #score{justify-self:center;display:flex;align-items:center;gap:12px;background:var(--panel);border-radius:16px;padding:2px 16px}
+ #num{font-size:50px}#status{text-align:left;font-size:13px;min-height:0}
+ #teach{bottom:76px}
 }
 </style>
 </head>
@@ -74,6 +79,7 @@ select{min-height:48px;border-radius:12px;border:1px solid #596070;background:#1
 <div class="sheet" id="start"><div class="box">
   <h2>Cup Check</h2><p id="startText">Stand opposite the players and fit all 10 cups across the screen.</p>
   <button class="go" id="startBtn">Start camera</button>
+  <p id="tip" hidden>For full screen, tap Share, then Add to Home Screen, and open it from there.</p>
 </div></div>
 <script src="detector.js"></script>
 <script>
@@ -84,7 +90,7 @@ const load = (k, d) => { try { return JSON.parse(localStorage.getItem('cups.' + 
 const save = (k, v) => { try { localStorage.setItem('cups.' + k, JSON.stringify(v)); } catch {} };
 
 // order is stored in the players' left-to-right; the screen shows it reversed, matching the camera from opposite them
-let order = load('order', null), threes = load('threes', null), hues = load('hues', { ...D.DEFAULT_HUES });
+let order = load('order', null), threes = load('threes', null), taught = load('taught', null);
 if (!order) { order = D.newOrder(threes); save('order', order); }
 const shown = () => [...order].reverse();
 
@@ -135,8 +141,7 @@ function show(r) {
 
 let last = 0;
 function grab() {
-  const s = 480 / Math.max(video.videoWidth, video.videoHeight), portrait = video.videoHeight > video.videoWidth;
-  const scale = portrait ? 420 / video.videoWidth : s;
+  const scale = Math.min(1, (video.videoHeight > video.videoWidth ? 480 : 560) / video.videoWidth);
   const w = Math.round(video.videoWidth * scale), h = Math.round(video.videoHeight * scale);
   if (work.width !== w || work.height !== h) { work.width = w; work.height = h; tracker.reset(); }
   wctx.drawImage(video, 0, 0, w, h);
@@ -146,7 +151,7 @@ function tick() {
   const now = performance.now();
   if (now - last > 80 && video.readyState >= 2 && video.videoWidth && !document.hidden) {
     last = now;
-    show(tracker.update(D.detect(grab(), hues), work.width, now));
+    show(tracker.update(D.detect(grab(), taught), work.width, now));
   }
   requestAnimationFrame(tick);
 }
@@ -180,6 +185,7 @@ document.addEventListener('visibilitychange', () => {
   if (!t || t.readyState === 'ended') startCamera(); else { video.play().catch(() => {}); keepAwake(); }
 });
 $('startBtn').onclick = startCamera;
+$('tip').hidden = !!navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 
 // ---- new order: always two taps, in two different spots ----
 const pairs = [[1,2],[1,3],[1,4],[2,3],[2,4],[3,4]];
@@ -200,12 +206,12 @@ $('newYes').onclick = () => {
 let step = 0, picked = {};
 function teachStep() {
   $('teach').hidden = !step;
-  if (step) $('teachText').textContent = `Tap a ${NAME[step]} cup in the picture`;
+  if (step) $('teachText').textContent = `Tap the top of a ${NAME[step]} cup`;
 }
 function stopTeach() { step = 0; teachStep(); }
 $('teachBtn').onclick = () => { step = 1; picked = {}; teachStep(); };
 $('teachStop').onclick = stopTeach;
-$('teachReset').onclick = () => { hues = { ...D.DEFAULT_HUES }; save('hues', hues); stopTeach(); };
+$('teachReset').onclick = () => { taught = null; save('taught', null); stopTeach(); };
 $('stage').addEventListener('click', e => {
   if (!step || !work.width || !running) return;
   const b = $('view').getBoundingClientRect(), k = work.width / b.width;
@@ -214,16 +220,17 @@ $('stage').addEventListener('click', e => {
   for (let j = y - 5; j <= y + 5; j++) for (let i = x - 5; i <= x + 5; i++) {
     if (i < 0 || j < 0 || i >= img.width || j >= img.height) continue;
     const p = (j * img.width + i) * 4, [h, s, v] = D.rgbToHsv(img.data[p], img.data[p + 1], img.data[p + 2]);
-    if (s > 0.3 && v > 0.12) { sx += Math.cos(h * Math.PI / 180); sy += Math.sin(h * Math.PI / 180); n++; }
+    if (s > 0.09 && v > 0.12) { sx += Math.cos(h * Math.PI / 180); sy += Math.sin(h * Math.PI / 180); n++; }
   }
-  if (n < 40) { $('teachText').textContent = `Too pale there. Tap the middle of a ${NAME[step]} cup`; return; }
+  if (n < 40) { $('teachText').textContent = `Too pale there. Tap the top of a ${NAME[step]} cup`; return; }
   const hue = (Math.atan2(sy, sx) * 180 / Math.PI + 360) % 360, name = NAME[step];
+  const off = o => Math.min(...D.LOOKS[o].map(h => D.hueDist(h, hue)));   // how far the tap is from a colour
   const clash = Object.keys(picked).find(o => D.hueDist(picked[o], hue) < 14);
-  if (clash || D.hueDist(hue, D.DEFAULT_HUES[name]) > 60) {
+  if (clash || off(name) > 34 || D.COLORS.some(o => o !== name && off(o) < 9 && off(o) < off(name))) {
     $('teachText').textContent = clash ? `That looks the same as ${clash}. Tap a ${name} cup` : `That doesn't look ${name}. Tap a ${name} cup`; return;
   }
   picked[name] = hue; step++;
-  if (step > 4) { hues = { ...picked }; save('hues', hues); tracker.reset(); stopTeach(); } else teachStep();
+  if (step > 4) { taught = { ...picked }; save('taught', taught); tracker.reset(); stopTeach(); } else teachStep();
 });
 
 drawOrder();

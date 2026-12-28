@@ -4,7 +4,9 @@
   'use strict';
   const N = 10;
   const COLORS = ['purple', 'blue', 'green', 'red'];
-  const DEFAULT_HUES = { purple: 278, blue: 219, green: 142, red: 356 };
+  // Each colour has several looks: solid plastic, the solid base of a see-through cup,
+  // and its see-through sides with a wooden floor showing behind them.
+  const LOOKS = { purple: [246, 278, 322], blue: [190, 217], green: [88, 125, 166], red: [357] };
   const hueDist = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
 
   function rgbToHsv(r, g, b) {
@@ -19,31 +21,29 @@
     return [h, mx ? d / mx : 0, mx / 255];
   }
 
-  // hue (whole degrees) -> colour number 1..4, or 0 when it is not clearly any of them
-  function hueTable(hues) {
-    const reach = { purple: 42, blue: 32, green: 45, red: 15 };
-    const t = new Uint8Array(361);
+  // hue (whole degrees) -> colour number 1..4, or 0 when it is not clearly any of them.
+  // `taught` holds extra hues picked from the real cups, e.g. { purple: 270 }.
+  function hueTable(taught) {
+    const reach = [22, 20, 24, 15], t = new Uint8Array(361);
     for (let h = 0; h <= 360; h++) {
-      const ds = COLORS.map((c, i) => [hueDist(h, hues[c]), i]).sort((a, b) => a[0] - b[0]);
-      const c = COLORS[ds[0][1]];
-      // red may stretch towards pink, but not towards skin and wood
-      const max = c === 'red' && ((h - hues.red + 540) % 360) - 180 < 0 ? 26 : reach[c];
-      if (ds[0][0] <= max && ds[1][0] - ds[0][0] >= 6) t[h] = ds[0][1] + 1;
+      const ds = COLORS.map((c, i) => [Math.min(...LOOKS[c].concat(taught && taught[c] != null ? taught[c] : []).map(x => hueDist(h, x))), i]).sort((a, b) => a[0] - b[0]);
+      if (ds[0][0] <= reach[ds[0][1]] && ds[1][0] - ds[0][0] >= 3) t[h] = ds[0][1] + 1;
     }
     return t;
   }
 
-  function classify(data, w, h, table) {
+  function classify(data, w, h, table, gain = [1, 1, 1]) {
     const out = new Uint8Array(w * h);
     for (let i = 0, p = 0; i < out.length; i++, p += 4) {
-      const r = data[p], g = data[p + 1], b = data[p + 2];
-      const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-      if (mx < 38 || mx - mn < 22) continue;
-      const s = (mx - mn) / mx;
-      if (s < 0.3) continue;
-      const c = table[Math.round(rgbToHsv(r, g, b)[0])];
-      if (c === 4 && s < 0.5) continue; // pale red is usually skin
-      out[i] = c;
+      const r = data[p] * gain[0], g = data[p + 1] * gain[1], b = data[p + 2] * gain[2];
+      const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+      if (mx < 34 || d < 8) continue;
+      const s = d / mx, hue = rgbToHsv(r, g, b)[0];
+      // see-through purple is almost grey, but bluer than it is green, which wood and skin never are
+      if (s < 0.36 && hue >= 236 && hue <= 352) { if (s >= 0.09 && b - g >= 6) out[i] = 1; continue; }
+      if (d < 18) continue;
+      const c = table[Math.round(hue)];
+      if (c === 4 ? s >= 0.5 : c === 2 ? s >= 0.42 : c === 3 ? s >= 0.22 : s >= 0.3) out[i] = c;
     }
     return out;
   }
@@ -92,7 +92,7 @@
       let score = 0; const set = [];
       for (const q of bs) {
         const eh = a.h + mh * (q.cx - a.cx), ey = a.cy + m * (q.cx - a.cx);
-        if (eh <= 0 || q.h < eh * 0.68 || q.h > eh * 1.4 || Math.abs(q.cy - ey) > eh * 0.22) continue;
+        if (eh <= 0 || q.h < eh * 0.68 || q.h > eh * 1.4 || Math.abs(q.cy - ey) > eh * 0.3) continue;
         const fit = 1 - Math.abs(q.cy - ey) / eh - 0.5 * Math.abs(q.h - eh) / eh;
         // cups' worth of width, weighted so that a row of big things beats specks
         score += Math.min(4, Math.max(0.5, q.w / (0.8 * q.h))) * fit * Math.sqrt(q.h);
@@ -124,7 +124,12 @@
   }
 
   function splitCups(row, w) {
-    const r = cupRatio(row), cups = [];
+    const tall = row.map(b => b.h).sort((a, b) => a - b)[row.length >> 1];
+    row = row.filter(b => b.h > 0.58 * tall);       // bits of a cup, not a cup
+    let r = cupRatio(row); const cups = [];
+    // all cups are the same shape, so the typical piece settles it if the first guess was off
+    const shape = row.flatMap(b => { const n = Math.max(1, Math.round(b.w / (r * b.h))); return new Array(n).fill(b.w / n / b.h); }).sort((a, b) => a - b);
+    r = shape[shape.length >> 1];
     for (const b of row) {
       const k = b.w / (r * b.h);
       if (k < 0.62) continue;                       // mostly hidden: leave it unidentified
@@ -142,6 +147,7 @@
         const x0 = cuts[i], x1 = cuts[i + 1];
         if (x0 <= 1 && x1 - x0 < 0.9 * r * b.h) continue;      // cut off by the edge of the picture
         if (x1 >= w - 1 && x1 - x0 < 0.9 * r * b.h) continue;
+        if (x1 - x0 < 0.72 * r * b.h) continue;                // too thin to be a whole cup
         cups.push({ c: b.c, x: (x0 + x1) / 2, y: b.cy, w: x1 - x0, h: b.h, y0: b.y0, y1: b.y1 });
       }
     }
@@ -161,10 +167,19 @@
     return groups.sort((a, b) => b.length - a.length)[0];
   }
 
-  function detect(img, hues) {
-    const mask = classify(img.data, img.width, img.height, hueTable(hues || DEFAULT_HUES));
-    const row = findRow(blobs(mask, img.width, img.height));
-    return row.length ? splitCups(row, img.width) : [];
+  // Yellowish or greenish room light hides see-through cups. When fewer than ten turn up, look again
+  // with that tint taken out, and only believe it if it finds more cups.
+  const CASTS = [[1, 1, 1], [0.94, 1, 1.12], [0.87, 1, 1.27], [1.04, 0.95, 1.04]];
+  function detect(img, taught) {
+    const table = hueTable(taught);
+    let best = [];
+    for (const gain of CASTS) {
+      const row = findRow(blobs(classify(img.data, img.width, img.height, table, gain), img.width, img.height));
+      const cups = row.length ? splitCups(row, img.width) : [];
+      if (cups.length <= N && cups.length > best.length || !best.length) best = cups;
+      if (best.length >= N) break;
+    }
+    return best;
   }
 
   // ---- Which of the ten places is each cup in? ----
@@ -252,6 +267,6 @@
     return out;
   }
 
-  const api = { N, COLORS, DEFAULT_HUES, detect, assign, Tracker, newOrder, rgbToHsv, hueDist };
+  const api = { N, COLORS, LOOKS, detect, classify, blobs, assign, Tracker, newOrder, rgbToHsv, hueDist };
   if (typeof module !== 'undefined') module.exports = api; else root.CupDetector = api;
 })(this);
