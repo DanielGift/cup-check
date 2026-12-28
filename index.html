@@ -20,6 +20,8 @@ button,select{font:inherit;color:inherit}
 #stage{position:fixed;inset:0;overflow:hidden}
 #view{position:absolute;left:0;width:100%;top:50%;transform:translateY(-50%)}
 video{display:block;width:100%}
+#still{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#111318}
+#still[hidden]{display:none}
 #marks{position:absolute;inset:0;width:100%;height:100%}
 header{position:fixed;top:0;left:0;right:0;background:var(--panel);padding:calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 8px) 8px calc(env(safe-area-inset-left) + 8px)}
 #order{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:4px;max-width:760px;margin:auto}
@@ -37,6 +39,12 @@ footer{position:fixed;bottom:0;left:0;right:0;background:var(--panel);display:gr
 .gold #num{color:var(--gold)}
 .gold #status{color:var(--gold)}
 .plain{min-height:48px;border-radius:12px;border:1px solid #596070;background:#252934;padding:6px 10px;font-size:15px}
+.side{display:grid;gap:8px}
+.side .plain{padding:4px 6px;min-height:44px}
+#liveBtn[aria-pressed=true]{background:#fff;color:#111318;border-color:#fff;font-weight:700}
+#snap{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 136px);box-shadow:0 2px 14px rgba(0,0,0,.5);white-space:nowrap}
+#snap[hidden]{display:none}
+#snap:disabled{opacity:.7}
 .go{min-height:56px;border-radius:14px;border:0;background:#fff;color:#111318;font-weight:700;font-size:18px;padding:0 24px}
 .sheet{position:fixed;inset:0;display:grid;place-items:center;background:rgba(0,0,0,.65);padding:16px}
 .sheet[hidden]{display:none}
@@ -58,17 +66,20 @@ select{min-height:48px;border-radius:12px;border:1px solid #596070;background:#1
  #score{justify-self:center;display:flex;align-items:center;gap:12px;background:var(--panel);border-radius:16px;padding:2px 16px}
  #num{font-size:50px}#status{text-align:left;font-size:13px;min-height:0}
  #teach{bottom:76px}
+ .side{display:flex}.side .plain{min-height:48px;padding:6px 10px}
+ #snap{left:auto;transform:none;right:calc(env(safe-area-inset-right) + 12px);bottom:max(76px,calc(env(safe-area-inset-bottom) + 58px))}
 }
 </style>
 </head>
 <body>
-<div id="stage"><div id="view"><video id="video" playsinline muted autoplay></video><canvas id="marks"></canvas></div></div>
+<div id="stage"><div id="view"><video id="video" playsinline muted autoplay></video><canvas id="still" hidden></canvas><canvas id="marks"></canvas></div></div>
 <header><div id="order" aria-label="Correct cup order"></div><div class="sides"><span>Players' right</span><span>Players' left</span></div></header>
 <footer>
   <button class="plain" id="newBtn">New order</button>
   <div id="score" aria-live="polite"><div id="num">–</div><div id="status"></div></div>
-  <button class="plain" id="teachBtn">Set colors</button>
+  <div class="side"><button class="plain" id="liveBtn" aria-pressed="false">Live: off</button><button class="plain" id="teachBtn">Set colors</button></div>
 </footer>
+<button class="go" id="snap" hidden>Check cups</button>
 <div id="teach" hidden><span id="teachText"></span><span><button id="teachReset">Reset</button> <button id="teachStop">Cancel</button></span></div>
 <div class="sheet" id="newSheet" hidden><div class="box">
   <h2>Replace this order?</h2><p>The current order will be gone.</p>
@@ -101,6 +112,32 @@ function drawOrder() {
   $('order').innerHTML = shown().map(c => `<div class="cup" role="img" aria-label="${NAME[c]}"><svg viewBox="0 0 40 50"><path d="M4 4H36L31 48H9Z" fill="${FILL[c]}" stroke="#fff" stroke-opacity=".55" stroke-width="1.5"/><path d="M3 4H37" stroke="#fff" stroke-width="4" stroke-linecap="round"/><text x="20" y="35" text-anchor="middle" font-size="20" font-weight="800" fill="#fff" font-family="-apple-system,sans-serif">${NAME[c][0].toUpperCase()}</text></svg><span class="badge"></span></div>`).join('');
 }
 
+// Picture mode (the default): 'aim' shows the plain camera, 'busy' reads a few frames, 'done' holds the picture.
+// Live mode: marks and count follow the camera all the time.
+let step = 0, picked = {}, running = false;
+let live = load('live', false), phase = 'aim', shots = 0;
+function aim() {
+  phase = 'aim'; $('still').hidden = true;
+  mctx.clearRect(0, 0, marks.width, marks.height);
+  for (const c of $('order').children) { c.className = 'cup'; c.lastChild.textContent = ''; }
+  $('num').textContent = '–'; $('score').className = '';
+  $('status').textContent = live ? 'Looking for cups' : 'Take a picture to check';
+  buttons();
+}
+function buttons() {
+  $('liveBtn').textContent = live ? 'Live: on' : 'Live: off';
+  $('liveBtn').setAttribute('aria-pressed', live);
+  $('snap').hidden = live || !running || step > 0;
+  $('snap').disabled = phase === 'busy';
+  $('snap').textContent = phase === 'done' ? 'New picture' : phase === 'busy' ? 'Checking…' : 'Check cups';
+}
+function hold() {
+  const c = $('still');
+  c.width = video.videoWidth; c.height = video.videoHeight;
+  c.getContext('2d').drawImage(video, 0, 0);
+  c.hidden = false; phase = 'done';
+}
+
 function show(r) {
   const want = shown(), cells = $('order').children;
   let right = 0, seen = 0;
@@ -115,15 +152,15 @@ function show(r) {
   $('status').textContent = r.all ? (right === 10 ? 'All 10 correct!' : 'Seeing all 10 cups')
     : seen ? `Seeing ${seen} of 10 cups`
     : r.cups.length > 10 ? 'Too many cup colors in view'
-    : r.slots ? 'Checking…'
+    : r.slots ? (live ? 'Checking…' : 'Not clear enough. Try another picture')
     : r.cups.length > 1 ? 'Fit the whole row across the screen'
-    : 'Looking for cups';
+    : live ? 'Looking for cups' : 'No cups found. Try another picture';
 
   const box = $('view').getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
   const W = Math.round(box.width * dpr), H = Math.round(box.height * dpr);
   if (marks.width !== W || marks.height !== H) { marks.width = W; marks.height = H; }
   mctx.clearRect(0, 0, W, H);
-  if (!r.slots) return;
+  if (!live || !r.slots) return;          // nothing is drawn on the cups in picture mode
   const k = W / work.width;
   r.cups.forEach((q, i) => {
     const s = r.slots[i];
@@ -149,15 +186,17 @@ function grab() {
 }
 function tick() {
   const now = performance.now();
-  if (now - last > 80 && video.readyState >= 2 && video.videoWidth && !document.hidden) {
+  if (now - last > 80 && video.readyState >= 2 && video.videoWidth && !document.hidden && phase !== 'done') {
     last = now;
-    show(tracker.update(D.detect(grab(), taught), work.width, now));
+    const r = tracker.update(D.detect(grab(), taught), work.width, now);
+    if (live) show(r);
+    else if (phase === 'busy' && ++shots >= 5) { hold(); show(r); buttons(); }
   }
   requestAnimationFrame(tick);
 }
 
 // ---- camera ----
-let stream = null, lock = null, running = false, starting = false;
+let stream = null, lock = null, starting = false;
 async function startCamera() {
   if (starting) return; starting = true;
   try {
@@ -167,7 +206,7 @@ async function startCamera() {
     video.srcObject = stream;
     await video.play();
     $('start').hidden = true;
-    if (!running) { running = true; tick(); }
+    if (!running) { running = true; aim(); tick(); }
     keepAwake();
   } catch (e) {
     $('start').hidden = false;
@@ -187,6 +226,13 @@ document.addEventListener('visibilitychange', () => {
 $('startBtn').onclick = startCamera;
 $('tip').hidden = !!navigator.standalone || matchMedia('(display-mode: standalone)').matches;
 
+$('snap').onclick = () => {
+  if (phase === 'done') return aim();
+  if (phase !== 'aim') return;
+  tracker.hist = []; shots = 0; phase = 'busy'; buttons();      // judge only frames from after the tap
+};
+$('liveBtn').onclick = () => { stopTeach(); live = !live; save('live', live); aim(); };
+
 // ---- new order: always two taps, in two different spots ----
 const pairs = [[1,2],[1,3],[1,4],[2,3],[2,4],[3,4]];
 $('threes').innerHTML = '<option value="">Random</option>' + pairs.map(p => `<option value="${p}">${NAME[p[0]]} and ${NAME[p[1]]}</option>`).join('');
@@ -199,17 +245,16 @@ $('newYes').onclick = () => {
   if (Date.now() - openedAt < 400) return;
   threes = $('threes').value ? $('threes').value.split(',').map(Number) : null; save('threes', threes);
   order = D.newOrder(threes, order); save('order', order);
-  drawOrder(); $('newSheet').hidden = true;
+  drawOrder(); aim(); $('newSheet').hidden = true;
 };
 
 // ---- set colors: tap one real cup of each color ----
-let step = 0, picked = {};
 function teachStep() {
-  $('teach').hidden = !step;
+  $('teach').hidden = !step; buttons();
   if (step) $('teachText').textContent = `Tap the top of a ${NAME[step]} cup`;
 }
 function stopTeach() { step = 0; teachStep(); }
-$('teachBtn').onclick = () => { step = 1; picked = {}; teachStep(); };
+$('teachBtn').onclick = () => { aim(); step = 1; picked = {}; teachStep(); };
 $('teachStop').onclick = stopTeach;
 $('teachReset').onclick = () => { taught = null; save('taught', null); stopTeach(); };
 $('stage').addEventListener('click', e => {
@@ -233,7 +278,7 @@ $('stage').addEventListener('click', e => {
   if (step > 4) { taught = { ...picked }; save('taught', taught); tracker.reset(); stopTeach(); } else teachStep();
 });
 
-drawOrder();
+drawOrder(); aim();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 </script>
